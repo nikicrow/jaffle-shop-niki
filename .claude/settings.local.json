@@ -1,7 +1,12 @@
 {
   "permissions": {
     "allow": [
-      "Bash(dbt debug:*)"
+      "Bash(dbt debug:*)",
+      "Bash(powershell -Command \"\\(Get-Content ''c:\\\\Users\\\\nikil\\\\jaffle-shop-niki\\\\seeds\\\\raw_customers.csv''\\).Count\")",
+      "Bash(python scripts/generate_customer_data.py:*)"
+    ],
+    "additionalDirectories": [
+      "c:\\Users\\nikil\\jaffle-shop-niki\\claude_plans\\active"
     ]
   }
 }
