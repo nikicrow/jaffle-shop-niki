@@ -43,6 +43,39 @@ Ready to go? Grab some water and a nice snack, and let's dig in!
 - A data warehouse (BigQuery, Snowflake, Redshift, Databricks, or Postgres) with adequate permissions to create a fresh database for this project and run dbt in it
 - _Optional_ Python 3.9 or higher (for generating synthetic data with `jafgen`)
 
+## 🔀 Switching Between Local PostgreSQL and Redshift
+
+This project is configured to run on **local PostgreSQL** by default, with the option to switch to **Redshift Serverless** when needed.
+
+### Quick Reference
+
+| Target     | Command                       |
+|------------|-------------------------------|
+| PostgreSQL | `dbt build` (default)         |
+| Redshift   | `dbt build --target redshift` |
+
+### Configuration
+
+The `profiles.yml` file at `~/.dbt/profiles.yml` contains both targets:
+
+```yaml
+jaffle_shop:
+  target: postgres  # Default target
+  outputs:
+    postgres:
+      type: postgres
+      host: localhost
+      port: 5432
+      # ... other settings
+    redshift:
+      type: redshift
+      host: your-workgroup.region.redshift-serverless.amazonaws.com
+      port: 5439
+      # ... other settings
+```
+
+To switch the default target, change the `target:` value in `profiles.yml`, or use `--target` flag with any dbt command.
+
 ## 📓 Create new repo from template
 
 1. <details>
