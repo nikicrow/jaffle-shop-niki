@@ -3,7 +3,9 @@
     "allow": [
       "Bash(dbt debug:*)",
       "Bash(powershell -Command \"\\(Get-Content ''c:\\\\Users\\\\nikil\\\\jaffle-shop-niki\\\\seeds\\\\raw_customers.csv''\\).Count\")",
-      "Bash(python scripts/generate_customer_data.py:*)"
+      "Bash(python scripts/generate_customer_data.py:*)",
+      "Bash(if not exist \"c:\\\\Users\\\\nikil\\\\jaffle-shop-niki\\\\claude_plans\\\\active\" mkdir \"c:\\\\Users\\\\nikil\\\\jaffle-shop-niki\\\\claude_plans\\\\active\")",
+      "Bash(dbt build:*)"
     ],
     "additionalDirectories": [
       "c:\\Users\\nikil\\jaffle-shop-niki\\claude_plans\\active"
