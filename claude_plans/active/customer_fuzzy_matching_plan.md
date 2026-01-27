@@ -304,162 +304,155 @@ Based on the comparison configuration, matches will fall into confidence tiers:
 
 ---
 
-## 6. dbt Python Model Implementation
+## 6. Splink Matching Package Architecture
 
-### 6.1 Model: `customer_matches`
+### 6.1 Architecture Decision
 
-**Location**: `models/marts/customer_matches.py`
+**Problem**: The standard `dbt-postgres` adapter does not support Python models. Python models are only natively supported on cloud warehouses (Snowflake, Databricks, BigQuery).
 
-**Configuration**:
-```yaml
-# In dbt_project.yml or schema.yml
-models:
-  jaffle_shop:
-    marts:
-      customer_matches:
-        +materialized: table
-        +packages:
-          - "splink[duckdb]>=4.0.0"
-          - "pandas>=1.5.0"
+**Solution**: Create a standalone Python package (`splink_matching/`) that:
+- Runs independently of dbt for local development (PostgreSQL + DuckDB backend)
+- Is portable to Databricks where it can be used within dbt Python models (Spark backend)
+- Follows OOP best practices for configurability and extensibility
+
+### 6.2 Package Structure
+
+```
+jaffle-shop-niki/
+├── splink_matching/
+│   ├── __init__.py         # Package exports
+│   ├── config.py           # Configuration dataclasses
+│   ├── comparisons.py      # Comparison definitions library
+│   ├── linker.py           # Core CustomerLinker wrapper class
+│   └── runner.py           # Orchestration for end-to-end execution
 ```
 
-**Model Structure**:
+### 6.3 Module Descriptions
+
+#### `config.py` - Configuration Management
+
+Provides dataclasses for all configurable parameters:
 
 ```python
+from splink_matching import MatchingConfig, BlockingRule, ThresholdConfig
+
+# Create custom config
+config = MatchingConfig(
+    backend=Backend.DUCKDB,  # or Backend.SPARK for Databricks
+    link_type="link_and_dedupe",
+    blocking_rules=[
+        BlockingRule(columns=["dob", "first_name", "last_name"]),
+        BlockingRule(columns=["email_local_part"]),
+        # Add/remove/reorder rules as needed
+    ],
+    thresholds=ThresholdConfig(
+        definite_match=0.95,
+        highly_likely=0.85,
+        prediction_threshold=0.20,
+    ),
+)
+
+# Serialize to dict for storage/modification
+config_dict = config.to_dict()
+
+# Deserialize from dict
+config = MatchingConfig.from_dict(config_dict)
+```
+
+#### `comparisons.py` - Comparison Library
+
+Pre-configured comparisons that can be enabled/disabled:
+
+```python
+from splink_matching import ComparisonLibrary
+
+# Default library with all comparisons
+library = ComparisonLibrary()
+
+# Disable a comparison
+library.disable_comparison("dob_year")
+
+# List all comparisons and their status
+for comp in library.list_comparisons():
+    print(f"{comp['name']}: enabled={comp['enabled']}")
+
+# Factory methods for common configurations
+library = ComparisonLibrary.minimal()       # Fast, exact matches only
+library = ComparisonLibrary.comprehensive()  # Full fuzzy matching
+```
+
+#### `linker.py` - CustomerLinker Class
+
+High-level wrapper abstracting Splink internals:
+
+```python
+from splink_matching import CustomerLinker, MatchingConfig
+
+config = MatchingConfig()
+linker = CustomerLinker(config)
+
+# Fit on data
+linker.fit(jaffle_df, sandwich_df)
+
+# Generate predictions with confidence tiers
+results = linker.predict_with_tiers()
+
+# Access visualizations
+linker.get_match_weights_chart()
+linker.get_m_u_parameters_chart()
+```
+
+#### `runner.py` - Orchestration
+
+End-to-end execution for different environments:
+
+```python
+from splink_matching.runner import MatchingRunner
+
+# Local development (PostgreSQL source, DuckDB compute)
+runner = MatchingRunner.from_postgres(
+    connection_string="postgresql://postgres:postgres@localhost:5432/jaffle_shop"
+)
+results = runner.run()
+runner.write_results(results, table_name="customer_matches")
+
+# Databricks (Spark source and compute)
+runner = MatchingRunner.from_spark(spark_session=spark)
+results = runner.run()
+runner.write_results(results)
+```
+
+### 6.4 Backend Portability
+
+| Environment | Data Source | Splink Backend | How to Run |
+|-------------|-------------|----------------|------------|
+| Local (POC) | PostgreSQL | DuckDB | `python -m splink_matching.runner` |
+| Databricks | Spark Tables | Spark | dbt Python model imports package |
+
+The same `CustomerLinker` class works in both environments - only the backend initialization differs.
+
+### 6.5 Databricks Integration
+
+In Databricks, the dbt Python model becomes a thin wrapper:
+
+```python
+# models/marts/customer_matches.py (Databricks version)
 def model(dbt, session):
-    """
-    Probabilistic record linkage between Jaffle and Sandwich customers
-    using Splink for fuzzy matching.
-    """
-    dbt.config(
-        materialized="table",
-        packages=["splink[duckdb]>=4.0.0", "pandas>=1.5.0"]
-    )
+    from splink_matching import CustomerLinker, MatchingConfig
+    from splink_matching.config import Backend
 
-    import pandas as pd
-    from splink import DuckDBAPI, Linker, SettingsCreator, block_on
-    import splink.comparison_library as cl
-    import splink.comparison_level_library as cll
+    # Load data via dbt refs
+    jaffle_df = dbt.ref("int_customers_cleaned").toPandas()
+    sandwich_df = dbt.ref("int_sandwich_customers_cleaned").toPandas()
 
-    # Load cleaned customer data from upstream models
-    jaffle_df = dbt.ref("int_customers_cleaned").to_pandas()
-    sandwich_df = dbt.ref("int_sandwich_customers_cleaned").to_pandas()
+    # Configure for Spark backend
+    config = MatchingConfig(backend=Backend.SPARK)
 
-    # Define Splink settings
-    settings = SettingsCreator(
-        link_type="link_and_dedupe",  # Link between datasets AND dedupe within each
-        comparisons=[
-            # DOB comparison (highest weight)
-            cl.DateOfBirthComparison("dob", input_is_string=True),
+    # Run matching
+    linker = CustomerLinker(config)
+    linker.fit(jaffle_df, sandwich_df)
 
-            # Email comparisons
-            cl.EmailComparison("email_full"),
-            cl.CustomComparison(
-                output_column_name="email_local_part",
-                comparison_levels=[
-                    cll.NullLevel("email_local_part"),
-                    cll.ExactMatchLevel("email_local_part"),
-                    cll.JaroWinklerLevel("email_local_part", 0.9),
-                    cll.LevenshteinLevel("email_local_part", 2),
-                    cll.ElseLevel()
-                ]
-            ),
-
-            # Name comparisons
-            cl.JaroWinklerAtThresholds("last_name", [0.95, 0.9, 0.8]),
-            cl.JaroWinklerAtThresholds("first_name", [0.95, 0.9, 0.8]),
-
-            # Phonetic comparisons (lower weight)
-            cl.ExactMatch("last_name_soundex"),
-            cl.ExactMatch("first_name_soundex"),
-        ],
-        blocking_rules_to_generate_predictions=[
-            block_on("dob", "first_name", "last_name"),
-            block_on("dob", "first_name_soundex", "last_name_soundex"),
-            block_on("email_local_part"),
-            block_on("dob", "last_name_soundex"),
-            block_on("first_name_soundex", "last_name_soundex", "dob_year"),
-        ],
-        retain_intermediate_calculation_columns=True,
-    )
-
-    # Initialize Splink with DuckDB backend
-    db_api = DuckDBAPI()
-    linker = Linker(
-        [jaffle_df, sandwich_df],
-        settings,
-        db_api,
-        input_table_aliases=["jaffle", "sandwich"]
-    )
-
-    # Train the model
-    # Step 1: Estimate u probabilities (probability of random agreement)
-    linker.training.estimate_u_using_random_sampling(max_pairs=1e6)
-
-    # Step 2: Estimate m probabilities using EM algorithm
-    # Use multiple training blocks to get good estimates
-    linker.training.estimate_parameters_using_expectation_maximisation(
-        block_on("dob")
-    )
-    linker.training.estimate_parameters_using_expectation_maximisation(
-        block_on("last_name_soundex", "first_name_soundex")
-    )
-
-    # Generate predictions
-    predictions = linker.inference.predict(threshold_match_probability=0.2)
-
-    # Convert to pandas and return
-    results_df = predictions.as_pandas_dataframe()
-
-    # Select and rename columns for clarity
-    output_df = results_df[[
-        'unique_id_l', 'unique_id_r',
-        'source_customer_id_l', 'source_customer_id_r',
-        'first_name_l', 'first_name_r',
-        'last_name_l', 'last_name_r',
-        'email_full_l', 'email_full_r',
-        'dob_l', 'dob_r',
-        'match_weight', 'match_probability'
-    ]].copy()
-
-    output_df = output_df.rename(columns={
-        'unique_id_l': 'jaffle_unique_id',
-        'unique_id_r': 'sandwich_unique_id',
-        'source_customer_id_l': 'jaffle_customer_id',
-        'source_customer_id_r': 'sandwich_customer_id',
-        'first_name_l': 'jaffle_first_name',
-        'first_name_r': 'sandwich_first_name',
-        'last_name_l': 'jaffle_last_name',
-        'last_name_r': 'sandwich_last_name',
-        'email_full_l': 'jaffle_email',
-        'email_full_r': 'sandwich_email',
-        'dob_l': 'jaffle_dob',
-        'dob_r': 'sandwich_dob',
-    })
-
-    # Add confidence tier
-    output_df['confidence_tier'] = pd.cut(
-        output_df['match_probability'],
-        bins=[0, 0.5, 0.7, 0.85, 0.95, 1.0],
-        labels=['5_unlikely', '4_possible', '3_likely', '2_highly_likely', '1_definite']
-    )
-
-    # Add match type classification
-    def classify_match_type(row):
-        left_source = row['jaffle_unique_id'].split('_')[0]
-        right_source = row['sandwich_unique_id'].split('_')[0]
-        if left_source == 'jaffle' and right_source == 'sandwich':
-            return 'cross_source'
-        elif left_source == 'jaffle' and right_source == 'jaffle':
-            return 'jaffle_duplicate'
-        elif left_source == 'sandwich' and right_source == 'sandwich':
-            return 'sandwich_duplicate'
-        else:
-            return 'cross_source'  # sandwich-jaffle ordering
-
-    output_df['match_type'] = output_df.apply(classify_match_type, axis=1)
-
-    return output_df
+    return linker.predict_with_tiers()
 ```
 
 ---
@@ -565,32 +558,39 @@ customer_matches_summary    customer_crosswalk
 
 ## 9. Implementation Steps
 
-### Phase 1: Data Cleaning Models (SQL)
-1. Create `models/intermediate/` directory
-2. Implement `int_customers_cleaned.sql`
-3. Implement `int_sandwich_customers_cleaned.sql`
-4. Add schema tests (not_null, unique on unique_id)
-5. Run `dbt build --select int_customers_cleaned int_sandwich_customers_cleaned`
+### Phase 1: Data Cleaning Models (SQL) ✅ COMPLETE
+1. ✅ Create `models/intermediate/` directory
+2. ✅ Implement `int_customers_cleaned.sql`
+3. ✅ Implement `int_sandwich_customers_cleaned.sql`
+4. ✅ Add schema tests (not_null, unique on unique_id) - split into per-model YAML files
+5. ✅ Run `dbt build --select int_customers_cleaned int_sandwich_customers_cleaned`
 
-### Phase 2: Splink Python Model
-1. Verify Python model support (may need `dbt-postgres-python` adapter)
-2. Install Splink locally for testing: `pip install "splink[duckdb]"`
-3. Implement `customer_matches.py`
-4. Test locally before running via dbt
-5. Run `dbt build --select customer_matches`
+### Phase 2: Splink Python Package ✅ COMPLETE
+1. ✅ Create `splink_matching/` package structure
+2. ✅ Implement `config.py` - Configuration dataclasses with serialization
+3. ✅ Implement `comparisons.py` - Comparison library with enable/disable
+4. ✅ Implement `linker.py` - CustomerLinker wrapper class
+5. ✅ Implement `runner.py` - Orchestration for Postgres and Spark
+6. Install Splink locally: `pip install "splink[duckdb]" sqlalchemy psycopg2-binary`
 
-### Phase 3: Output Models & Analysis
-1. Implement `customer_matches_summary.sql`
-2. Implement `customer_crosswalk.sql`
-3. Review match distribution
-4. Tune thresholds if needed
-5. Document final model outputs
+### Phase 3: Output Models & Analysis ✅ COMPLETE (SQL models created)
+1. ✅ Implement `customer_matches_summary.sql`
+2. ✅ Implement `customer_crosswalk.sql`
+3. ⏳ Run matching and review results
+4. ⏳ Tune thresholds if needed
+5. ⏳ Document final model outputs
 
-### Phase 4: Validation & Tuning
+### Phase 4: Validation & Tuning ⏳ NOT STARTED
 1. Manual review of sample matches in each tier
 2. Adjust Jaro-Winkler thresholds if false positives/negatives
 3. Consider additional blocking rules if comparison count too high
 4. Generate Splink cluster studio dashboard for visual inspection
+
+### Phase 5: Databricks Migration (Future)
+1. Install `splink_matching` package in Databricks cluster
+2. Update `customer_matches.py` to use thin wrapper pattern
+3. Change backend to `Backend.SPARK`
+4. Test with production data volumes
 
 ---
 
@@ -689,24 +689,88 @@ models:
 splink[duckdb]>=4.0.0
 pandas>=1.5.0
 duckdb>=0.9.0
+sqlalchemy>=2.0.0
+psycopg2-binary>=2.9.0
 ```
 
 ## Appendix B: File Structure
 
 ```
 jaffle-shop-niki/
+├── splink_matching/              # NEW: Standalone Python package
+│   ├── __init__.py               # Package exports
+│   ├── config.py                 # MatchingConfig, BlockingRule, ThresholdConfig
+│   ├── comparisons.py            # ComparisonLibrary with enable/disable
+│   ├── linker.py                 # CustomerLinker wrapper class
+│   └── runner.py                 # MatchingRunner for Postgres/Spark
 ├── models/
 │   ├── intermediate/
 │   │   ├── int_customers_cleaned.sql
+│   │   ├── int_customers_cleaned.yml        # Per-model schema
 │   │   ├── int_sandwich_customers_cleaned.sql
-│   │   └── schema.yml
+│   │   └── int_sandwich_customers_cleaned.yml  # Per-model schema
 │   └── marts/
-│       ├── customer_matches.py
+│       ├── customer_matches.py              # Thin wrapper (Databricks) or unused (local)
 │       ├── customer_matches_summary.sql
 │       ├── customer_crosswalk.sql
-│       └── schema.yml
-├── dbt_project.yml  (add packages config)
-└── packages.yml     (unchanged)
+│       └── customer_matching.yml
+├── dbt_project.yml
+└── packages.yml
+```
+
+## Appendix D: Running the Matching (Local Development)
+
+```bash
+# Install dependencies
+pip install "splink[duckdb]" sqlalchemy psycopg2-binary pandas
+
+# Ensure intermediate models are built
+dbt build --select int_customers_cleaned int_sandwich_customers_cleaned
+
+# Run the matching
+python -m splink_matching.runner
+
+# Or with custom options
+python -m splink_matching.runner \
+    --connection-string "postgresql://user:pass@localhost:5432/jaffle_shop" \
+    --output-table "customer_matches" \
+    --threshold 0.3
+```
+
+## Appendix E: Customizing the Matching
+
+```python
+from splink_matching import MatchingConfig, BlockingRule, CustomerLinker
+from splink_matching.comparisons import ComparisonLibrary
+
+# Custom blocking rules
+config = MatchingConfig(
+    blocking_rules=[
+        BlockingRule(
+            columns=["dob", "last_name"],
+            description="DOB + last name",
+            enabled=True
+        ),
+        BlockingRule(
+            columns=["email_local_part"],
+            description="Email username",
+            enabled=True
+        ),
+        # Disable a rule by setting enabled=False
+        BlockingRule(
+            columns=["first_name", "last_name", "dob_year"],
+            description="Names + birth year",
+            enabled=False  # Skip this rule
+        ),
+    ]
+)
+
+# Custom comparison library
+library = ComparisonLibrary()
+library.disable_comparison("dob_year")  # Remove birth year comparison
+
+# Run with custom config
+linker = CustomerLinker(config=config, comparison_library=library)
 ```
 
 ## Appendix C: Sample Splink Visualization Code
