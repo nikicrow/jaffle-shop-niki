@@ -1,0 +1,28 @@
+version: 2
+
+models:
+  - name: customer_matches_summary
+    description: >
+      Aggregated statistics of match quality by match type and confidence tier.
+      Useful for understanding the distribution of match quality.
+    columns:
+      - name: match_type
+        description: Type of match (cross_source, jaffle_duplicate, sandwich_duplicate)
+      - name: confidence_tier
+        description: Confidence level category
+      - name: pair_count
+        description: Number of pairs in this category
+      - name: avg_probability
+        description: Average match probability for this category
+      - name: min_probability
+        description: Minimum match probability in this category
+      - name: max_probability
+        description: Maximum match probability in this category
+      - name: total_pairs_for_type
+        description: Total pairs for this match type across all tiers
+      - name: high_confidence_pairs
+        description: Count of definite + highly likely pairs for this type
+      - name: likely_pairs
+        description: Count of likely pairs for this type
+      - name: low_confidence_pairs
+        description: Count of possible + unlikely pairs for this type

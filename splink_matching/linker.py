@@ -124,7 +124,19 @@ class CustomerLinker:
         return self
 
     def _train(self) -> None:
-        """Train the model's m and u probabilities."""
+        """Train the model's m and u probabilities.
+
+        Uses multiple training blocks to estimate m probabilities for different
+        comparison columns. Each block fixes certain columns (used in the block)
+        and allows training of the others.
+
+        Training strategy:
+        1. Block on email_local_part -> trains DOB, names (strongest signal)
+        2. Block on first_name + last_name -> trains email, dob (name matches)
+
+        Note: Blocking on first_name + last_name + dob returns zero pairs in this
+        dataset, indicating the two customer bases have no exact triple matches.
+        """
         if self.linker is None:
             raise RuntimeError("Linker not initialized. Call fit() first.")
 
@@ -134,16 +146,17 @@ class CustomerLinker:
         )
 
         # Step 2: Estimate m probabilities using EM algorithm
-        # Use multiple training blocks to get robust estimates
 
-        # Train on DOB - strong identifier
+        # Block on email - strongest signal for true matches
+        # Trains: dob, last_name, first_name, dob_year
         self.linker.training.estimate_parameters_using_expectation_maximisation(
-            block_on("dob")
+            block_on("email_local_part")
         )
 
-        # Train on name combination - catches cases where DOB might differ
+        # Block on full name - finds same-name records to train email comparisons
+        # Trains: email_full, email_local_part, dob, dob_year
         self.linker.training.estimate_parameters_using_expectation_maximisation(
-            block_on("last_name", "first_name")
+            block_on("first_name", "last_name")
         )
 
         self._is_trained = True

@@ -8,17 +8,18 @@ models:
     columns:
       - name: unique_id
         description: Globally unique identifier (sandwich_ prefix + customer_id)
-        tests:
+        data_tests:
           - unique
           - not_null
       - name: source_system
         description: Source system identifier
-        tests:
+        data_tests:
           - accepted_values:
-              values: ['sandwich']
+              arguments:
+                values: ['sandwich']
       - name: source_customer_id
         description: Original customer_id from staging
-        tests:
+        data_tests:
           - not_null
       - name: first_name
         description: Parsed and cleaned first name (lowercase, titles removed)

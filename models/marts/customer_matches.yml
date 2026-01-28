@@ -1,0 +1,48 @@
+version: 2
+
+models:
+  - name: customer_matches
+    description: >
+      Probabilistic record linkage results from Splink fuzzy matching.
+      Contains all match pairs with probability >= 0.2, including:
+      - Cross-source matches (Jaffle <-> Sandwich)
+      - Within-source duplicates (data quality issues)
+    columns:
+      - name: unique_id_l
+        description: Unique identifier from the left record
+      - name: unique_id_r
+        description: Unique identifier from the right record
+      - name: first_name_l
+        description: First name from left record
+      - name: first_name_r
+        description: First name from right record
+      - name: last_name_l
+        description: Last name from left record
+      - name: last_name_r
+        description: Last name from right record
+      - name: email_full_l
+        description: Email from left record
+      - name: email_full_r
+        description: Email from right record
+      - name: dob_l
+        description: Date of birth from left record
+      - name: dob_r
+        description: Date of birth from right record
+      - name: match_weight
+        description: Splink match weight (log odds ratio)
+      - name: match_probability
+        description: Probability that the pair is a true match (0-1)
+        data_tests:
+          - dbt_utils.accepted_range:
+              min_value: 0
+              max_value: 1
+      - name: confidence_tier
+        description: Categorical confidence level
+        data_tests:
+          - accepted_values:
+              values: ['1_definite', '2_highly_likely', '3_likely', '4_possible', '5_unlikely']
+      - name: match_type
+        description: Type of match found
+        data_tests:
+          - accepted_values:
+              values: ['cross_source', 'jaffle_duplicate', 'sandwich_duplicate', 'unknown']

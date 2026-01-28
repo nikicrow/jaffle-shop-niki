@@ -115,7 +115,7 @@ class MatchingConfig:
     thresholds: ThresholdConfig = field(default_factory=ThresholdConfig)
 
     random_seed: int = 42
-    max_pairs_for_u: int = 1_000_000
+    max_pairs_for_u: int = 1_000_000_000  # 1e9 for accurate u estimates
     retain_intermediate_columns: bool = True
 
     def get_enabled_blocking_rules(self) -> list[BlockingRule]:
