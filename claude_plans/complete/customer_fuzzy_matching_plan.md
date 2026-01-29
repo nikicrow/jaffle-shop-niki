@@ -328,10 +328,10 @@ jaffle-shop-niki/
 
 #### `config.py` - Configuration Management
 
-Provides dataclasses for all configurable parameters:
+Provides **Pydantic models** for all configurable parameters with automatic validation:
 
 ```python
-from splink_matching import MatchingConfig, BlockingRule, ThresholdConfig
+from splink_matching import MatchingConfig, BlockingRule, ThresholdConfig, Backend
 
 # Create custom config
 config = MatchingConfig(
@@ -349,11 +349,15 @@ config = MatchingConfig(
     ),
 )
 
-# Serialize to dict for storage/modification
-config_dict = config.to_dict()
+# Load config from YAML/JSON file
+config = MatchingConfig.from_file("splink_matching/configs/relaxed.yaml")
 
-# Deserialize from dict
-config = MatchingConfig.from_dict(config_dict)
+# Save config to file
+config.to_file("splink_matching/configs/my_experiment.yaml")
+
+# Pydantic validation catches errors early:
+# - Threshold values must be 0.0-1.0
+# - Blocking rule columns must be non-empty
 ```
 
 #### `comparisons.py` - Comparison Library
@@ -583,12 +587,16 @@ customer_matches_summary    customer_crosswalk
 5. ✅ Create `Makefile` for pipeline orchestration
 6. ✅ Update `customer_matches.py` to use the `splink_matching` package (thin wrapper)
 
-### Phase 4: Validation & Tuning ✅ IN PROGRESS
+### Phase 4: Validation & Tuning ✅ COMPLETE
 1. ✅ Tuned training blocks (email_local_part + first_name/last_name)
 2. ✅ Increased `max_pairs_for_u` to 1e9 for accurate u estimates
-3. ⏳ Manual review of sample matches in each tier
-4. ⏳ Consider raising `prediction_threshold` from 0.2 to 0.5 to reduce noise
-5. ⏳ Generate Splink visualizations for inspection
+3. ✅ Migrated config classes to Pydantic for validation
+4. ✅ Added YAML/JSON config file support (`from_file`/`to_file`)
+5. ✅ Created config presets (`configs/strict.yaml`, `configs/relaxed.yaml`)
+6. ✅ Updated CLI with `--config` argument
+7. ✅ Updated Makefile with `make matching-strict`, `make matching-relaxed`
+8. ⏳ Manual review of sample matches in each tier (ongoing)
+9. ⏳ Generate Splink visualizations for inspection (optional)
 
 ### Phase 5: Databricks Migration (Future)
 1. Install `splink_matching` package in Databricks cluster
@@ -733,6 +741,13 @@ pandas>=1.5.0
 duckdb>=0.9.0
 sqlalchemy>=2.0.0
 psycopg2-binary>=2.9.0
+pydantic>=2.0.0
+pyyaml>=6.0.0
+```
+
+Or install via Make:
+```bash
+make deps
 ```
 
 ## Appendix B: File Structure
@@ -741,11 +756,14 @@ psycopg2-binary>=2.9.0
 jaffle-shop-niki/
 ├── splink_matching/              # Standalone Python package
 │   ├── __init__.py               # Package exports
-│   ├── config.py                 # MatchingConfig, BlockingRule, ThresholdConfig
+│   ├── config.py                 # Pydantic models: MatchingConfig, BlockingRule, ThresholdConfig
 │   ├── comparisons.py            # ComparisonLibrary with enable/disable
 │   ├── linker.py                 # CustomerLinker wrapper class
 │   ├── runner.py                 # MatchingRunner for Postgres/Spark
-│   └── HOW_SPLINK_WORKS.md       # Documentation explaining Splink internals
+│   ├── HOW_SPLINK_WORKS.md       # Documentation explaining Splink internals
+│   └── configs/                  # YAML config presets
+│       ├── strict.yaml           # High-confidence blocking rules only
+│       └── relaxed.yaml          # More permissive blocking rules
 ├── models/
 │   ├── intermediate/
 │   │   ├── int_customers_cleaned.sql
@@ -768,22 +786,26 @@ jaffle-shop-niki/
 
 ```bash
 # Install dependencies
-pip install "splink[duckdb]" sqlalchemy psycopg2-binary pandas
+make deps
+# Or: pip install "splink[duckdb]" sqlalchemy psycopg2-binary pandas pyyaml pydantic
 
 # Option 1: Use the Makefile (recommended)
-make matching    # Runs: intermediate -> splink -> downstream
+make matching           # Default config
+make matching-strict    # High-confidence blocking rules only
+make matching-relaxed   # More permissive blocking rules
 
-# Option 2: Run steps individually
-make intermediate  # Build int_customers_cleaned, int_sandwich_customers_cleaned
-make splink        # Run python -m splink_matching.runner
-make downstream    # Build customer_matches_summary, customer_crosswalk
+# Option 2: Use custom config file
+make matching CONFIG=splink_matching/configs/my_experiment.yaml
 
-# Option 3: Manual commands
-dbt build --select int_customers_cleaned int_sandwich_customers_cleaned
-python -m splink_matching.runner
-dbt build --select customer_matches_summary customer_crosswalk
+# Option 3: Run steps individually
+make intermediate       # Build int_customers_cleaned, int_sandwich_customers_cleaned
+make splink             # Run python -m splink_matching.runner
+make downstream         # Build customer_matches_summary, customer_crosswalk
 
-# With custom options
+# Option 4: Direct CLI with config file
+python -m splink_matching.runner --config splink_matching/configs/relaxed.yaml
+
+# Option 5: CLI with inline options
 python -m splink_matching.runner \
     --connection-string "postgresql://user:pass@localhost:5432/jaffle_shop" \
     --output-table "customer_matches" \
@@ -792,31 +814,52 @@ python -m splink_matching.runner \
 
 ## Appendix E: Customizing the Matching
 
+### Option 1: YAML Config Files (Recommended for Experimentation)
+
+```yaml
+# splink_matching/configs/my_experiment.yaml
+backend: duckdb
+link_type: link_and_dedupe
+
+blocking_rules:
+  - columns: [dob, last_name]
+    description: "DOB + last name"
+    enabled: true
+  - columns: [email_local_part]
+    description: "Email username"
+    enabled: true
+  - columns: [first_name, last_name, dob_year]
+    description: "Names + birth year"
+    enabled: false  # Disabled
+
+thresholds:
+  definite_match: 0.95
+  highly_likely: 0.85
+  likely: 0.70
+  possible: 0.50
+  prediction_threshold: 0.20
+```
+
+Then run:
+```bash
+make matching CONFIG=splink_matching/configs/my_experiment.yaml
+```
+
+### Option 2: Python Code
+
 ```python
 from splink_matching import MatchingConfig, BlockingRule, CustomerLinker
 from splink_matching.comparisons import ComparisonLibrary
 
-# Custom blocking rules
-config = MatchingConfig(
-    blocking_rules=[
-        BlockingRule(
-            columns=["dob", "last_name"],
-            description="DOB + last name",
-            enabled=True
-        ),
-        BlockingRule(
-            columns=["email_local_part"],
-            description="Email username",
-            enabled=True
-        ),
-        # Disable a rule by setting enabled=False
-        BlockingRule(
-            columns=["first_name", "last_name", "dob_year"],
-            description="Names + birth year",
-            enabled=False  # Skip this rule
-        ),
-    ]
+# Load and modify existing config
+config = MatchingConfig.from_file("splink_matching/configs/strict.yaml")
+config.thresholds.prediction_threshold = 0.15
+config.blocking_rules.append(
+    BlockingRule(columns=["last_name", "dob_year"], description="Last name + birth year")
 )
+
+# Save for reuse
+config.to_file("splink_matching/configs/my_experiment.yaml")
 
 # Custom comparison library
 library = ComparisonLibrary()
