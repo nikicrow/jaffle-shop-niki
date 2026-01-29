@@ -19,7 +19,7 @@ CONFIG ?=
 
 # Install Python dependencies for Splink
 deps:
-	pip install "splink[duckdb]" sqlalchemy psycopg2-binary pandas pyyaml
+	pip install "splink[duckdb]" sqlalchemy psycopg2-binary pandas pyyaml pydantic
 
 # Build intermediate cleaned models (prerequisite for matching)
 intermediate:

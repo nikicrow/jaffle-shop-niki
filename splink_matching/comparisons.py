@@ -6,28 +6,32 @@ based on available data fields. Designed for reusability across different
 matching scenarios.
 """
 
-from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
+
+from pydantic import BaseModel
 import splink.comparison_library as cl
 
 
-@dataclass
-class ComparisonDefinition:
+class ComparisonDefinition(BaseModel):
     """
     Wrapper for a Splink comparison with metadata.
 
     Attributes:
         name: Identifier for this comparison
         description: What this comparison measures
-        comparison: The Splink comparison object
+        comparison: The Splink comparison object (not validated by Pydantic)
         weight_hint: Expected relative importance (high/medium/low)
         enabled: Whether to include in matching
     """
     name: str
     description: str
-    comparison: Any
-    weight_hint: str = "medium"
+    comparison: Any  # Splink comparison object - can't be validated
+    weight_hint: Literal["high", "medium", "low"] = "medium"
     enabled: bool = True
+
+    model_config = {
+        "arbitrary_types_allowed": True,  # Allow Splink comparison objects
+    }
 
 
 class ComparisonLibrary:
@@ -156,12 +160,7 @@ class ComparisonLibrary:
     def list_comparisons(self) -> list[dict]:
         """List all comparisons with their status."""
         return [
-            {
-                "name": comp.name,
-                "description": comp.description,
-                "weight_hint": comp.weight_hint,
-                "enabled": comp.enabled,
-            }
+            comp.model_dump(exclude={"comparison"})
             for comp in self._comparisons
         ]
 

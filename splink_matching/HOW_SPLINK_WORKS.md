@@ -248,11 +248,36 @@ We also classify by source:
 
 | File | Purpose |
 |------|---------|
-| `config.py` | Blocking rules, thresholds, backend settings |
+| `config.py` | Pydantic models for blocking rules, thresholds, backend settings |
 | `comparisons.py` | Field comparison definitions (DOB, email, names) |
 | `linker.py` | Training logic and prediction generation |
 | `runner.py` | Orchestration - loads data, runs matching, writes results |
 | `configs/*.yaml` | Preset configurations for different matching strategies |
+
+### Dependencies
+
+```bash
+pip install splink[duckdb] sqlalchemy psycopg2-binary pandas pyyaml pydantic
+# Or use: make deps
+```
+
+### Pydantic Validation
+
+Configuration classes use [Pydantic](https://docs.pydantic.dev/) for automatic validation:
+
+- **Threshold values** must be between 0.0 and 1.0
+- **Blocking rule columns** must be a non-empty list
+- **Invalid configs** raise clear validation errors with field paths
+
+```python
+from splink_matching.config import MatchingConfig, ThresholdConfig
+
+# This will raise a validation error:
+# "prediction_threshold: Input should be less than or equal to 1"
+config = MatchingConfig(
+    thresholds=ThresholdConfig(prediction_threshold=1.5)  # Invalid!
+)
+```
 
 ---
 
@@ -279,6 +304,33 @@ config = MatchingConfig.from_file("splink_matching/configs/relaxed.yaml")
 linker = CustomerLinker(config=config)
 linker.fit(jaffle_df, sandwich_df)
 results = linker.predict_with_tiers()
+```
+
+#### Via CLI
+
+```bash
+# Default config
+python -m splink_matching.runner
+
+# With a specific config file
+python -m splink_matching.runner --config splink_matching/configs/relaxed.yaml
+
+# Override just the threshold
+python -m splink_matching.runner --threshold 0.15
+```
+
+#### Via Make
+
+```bash
+# Default config
+make matching
+
+# Preset configs
+make matching-strict
+make matching-relaxed
+
+# Custom config
+make matching CONFIG=splink_matching/configs/my_experiment.yaml
 ```
 
 #### In dbt
