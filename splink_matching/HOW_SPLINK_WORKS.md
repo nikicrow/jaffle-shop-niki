@@ -252,6 +252,113 @@ We also classify by source:
 | `comparisons.py` | Field comparison definitions (DOB, email, names) |
 | `linker.py` | Training logic and prediction generation |
 | `runner.py` | Orchestration - loads data, runs matching, writes results |
+| `configs/*.yaml` | Preset configurations for different matching strategies |
+
+---
+
+## Experimenting with Different Blocking Rules
+
+The matching configuration can be loaded from YAML or JSON files, making it easy to experiment with different blocking strategies without changing code.
+
+### Available Presets
+
+| Config File | Strategy | Use Case |
+|-------------|----------|----------|
+| `configs/strict.yaml` | Fewer, high-confidence blocking rules | Fast runs, fewer false positives |
+| `configs/relaxed.yaml` | More permissive blocking rules | Catch more potential matches |
+
+### Using Config Files
+
+#### In Python (standalone runner)
+
+```python
+from splink_matching import CustomerLinker, MatchingConfig
+
+# Load a specific config
+config = MatchingConfig.from_file("splink_matching/configs/relaxed.yaml")
+linker = CustomerLinker(config=config)
+linker.fit(jaffle_df, sandwich_df)
+results = linker.predict_with_tiers()
+```
+
+#### In dbt
+
+```bash
+# Use default config
+dbt run --select customer_matches
+
+# Use a specific config file
+dbt run --select customer_matches --vars '{"splink_config_file": "splink_matching/configs/relaxed.yaml"}'
+```
+
+### Creating Custom Configs
+
+1. Copy an existing config as a starting point:
+   ```bash
+   cp splink_matching/configs/strict.yaml splink_matching/configs/my_experiment.yaml
+   ```
+
+2. Edit the YAML file to adjust blocking rules:
+   ```yaml
+   blocking_rules:
+     - columns: [dob, first_name, last_name]
+       description: "Exact DOB + both names"
+       enabled: true
+     - columns: [email_local_part]
+       description: "Same email username"
+       enabled: true
+     # Add or modify rules as needed
+   ```
+
+3. Run with your custom config:
+   ```python
+   config = MatchingConfig.from_file("splink_matching/configs/my_experiment.yaml")
+   ```
+
+### Saving Modified Configs
+
+You can also modify configs programmatically and save them:
+
+```python
+config = MatchingConfig.from_file("splink_matching/configs/strict.yaml")
+
+# Modify thresholds
+config.thresholds.prediction_threshold = 0.10
+
+# Add a new blocking rule
+from splink_matching.config import BlockingRule
+config.blocking_rules.append(
+    BlockingRule(columns=["last_name", "dob_year"], description="Last name + birth year")
+)
+
+# Save for later use
+config.to_file("splink_matching/configs/my_experiment.yaml")
+```
+
+### Comparing Results Across Configs
+
+A common workflow for experimenting:
+
+```python
+from splink_matching import CustomerLinker, MatchingConfig
+
+configs = {
+    "strict": MatchingConfig.from_file("splink_matching/configs/strict.yaml"),
+    "relaxed": MatchingConfig.from_file("splink_matching/configs/relaxed.yaml"),
+}
+
+results = {}
+for name, config in configs.items():
+    linker = CustomerLinker(config=config)
+    linker.fit(jaffle_df, sandwich_df)
+    results[name] = linker.predict_with_tiers()
+    print(f"{name}: {len(results[name])} matches found")
+
+# Compare match counts by tier
+for name, df in results.items():
+    print(f"\n{name}:")
+    print(df['confidence_tier'].value_counts())
+```
 
 ---
 

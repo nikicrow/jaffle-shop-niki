@@ -4,8 +4,16 @@ dbt Python model for customer matching using Splink.
 This is a thin wrapper around the splink_matching package.
 For local development with PostgreSQL, use: python -m splink_matching.runner
 For dbt Cloud/Databricks, this model can run directly.
+
+To experiment with different blocking rules, set the SPLINK_CONFIG_FILE dbt variable:
+    dbt run --select customer_matches --vars '{"splink_config_file": "splink_matching/configs/relaxed.yaml"}'
+
+Available config presets:
+    - splink_matching/configs/strict.yaml   (fewer blocking rules, faster)
+    - splink_matching/configs/relaxed.yaml  (more blocking rules, catches more matches)
 """
 import pandas as pd
+from pathlib import Path
 
 
 def model(dbt, session):
@@ -14,6 +22,8 @@ def model(dbt, session):
 
     Uses the splink_matching package for consistent matching logic across
     local development (standalone runner) and dbt Cloud (this model).
+
+    Config can be customized via the splink_config_file dbt variable.
     """
     dbt.config(
         materialized="table",
@@ -31,8 +41,13 @@ def model(dbt, session):
             df['dob'] = pd.to_datetime(df['dob']).dt.strftime('%Y-%m-%d')
             df.loc[df['dob'] == 'NaT', 'dob'] = None
 
-    # Use default configuration (same as standalone runner)
-    config = MatchingConfig()
+    # Load config from file if specified, otherwise use defaults
+    config_file = dbt.config.get("splink_config_file")
+    if config_file and Path(config_file).exists():
+        config = MatchingConfig.from_file(config_file)
+    else:
+        config = MatchingConfig()
+
     linker = CustomerLinker(config=config)
 
     # Fit and predict

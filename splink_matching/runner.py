@@ -297,8 +297,10 @@ def main():
 
     Usage:
         python -m splink_matching.runner
+        python -m splink_matching.runner --config splink_matching/configs/relaxed.yaml
     """
     import argparse
+    from pathlib import Path
 
     parser = argparse.ArgumentParser(description="Run customer matching")
     parser.add_argument(
@@ -312,16 +314,31 @@ def main():
         help="Output table name",
     )
     parser.add_argument(
+        "--config",
+        default=None,
+        help="Path to config file (YAML or JSON). Overrides --threshold if provided.",
+    )
+    parser.add_argument(
         "--threshold",
         type=float,
-        default=0.2,
-        help="Minimum match probability threshold",
+        default=None,
+        help="Minimum match probability threshold (ignored if --config is provided)",
     )
     args = parser.parse_args()
 
-    # Configure and run
-    config = MatchingConfig()
-    config.thresholds.prediction_threshold = args.threshold
+    # Load config from file or use defaults
+    if args.config:
+        config_path = Path(args.config)
+        if not config_path.exists():
+            print(f"Error: Config file not found: {args.config}")
+            return 1
+        config = MatchingConfig.from_file(config_path)
+        logger.info(f"Loaded config from {args.config}")
+    else:
+        config = MatchingConfig()
+        # Apply threshold override if provided
+        if args.threshold is not None:
+            config.thresholds.prediction_threshold = args.threshold
 
     runner = MatchingRunner.from_postgres(
         connection_string=args.connection_string,

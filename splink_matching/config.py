@@ -8,6 +8,9 @@ and overall matching settings. Designed for easy serialization and modification.
 from dataclasses import dataclass, field
 from typing import Literal
 from enum import Enum
+from pathlib import Path
+import json
+import yaml
 
 
 class Backend(Enum):
@@ -181,3 +184,57 @@ class MatchingConfig:
             max_pairs_for_u=data.get("max_pairs_for_u", 1_000_000),
             retain_intermediate_columns=data.get("retain_intermediate_columns", True),
         )
+
+    @classmethod
+    def from_file(cls, filepath: str | Path) -> "MatchingConfig":
+        """
+        Load config from a YAML or JSON file.
+
+        Args:
+            filepath: Path to config file (.yaml, .yml, or .json)
+
+        Returns:
+            MatchingConfig instance
+
+        Example:
+            config = MatchingConfig.from_file("configs/strict_blocking.yaml")
+        """
+        filepath = Path(filepath)
+
+        if not filepath.exists():
+            raise FileNotFoundError(f"Config file not found: {filepath}")
+
+        content = filepath.read_text()
+
+        if filepath.suffix in (".yaml", ".yml"):
+            data = yaml.safe_load(content)
+        elif filepath.suffix == ".json":
+            data = json.loads(content)
+        else:
+            raise ValueError(f"Unsupported file format: {filepath.suffix}. Use .yaml, .yml, or .json")
+
+        return cls.from_dict(data)
+
+    def to_file(self, filepath: str | Path) -> None:
+        """
+        Save config to a YAML or JSON file.
+
+        Args:
+            filepath: Path to save config (.yaml, .yml, or .json)
+
+        Example:
+            config.to_file("configs/my_experiment.yaml")
+        """
+        filepath = Path(filepath)
+        filepath.parent.mkdir(parents=True, exist_ok=True)
+
+        data = self.to_dict()
+
+        if filepath.suffix in (".yaml", ".yml"):
+            content = yaml.dump(data, default_flow_style=False, sort_keys=False)
+        elif filepath.suffix == ".json":
+            content = json.dumps(data, indent=2)
+        else:
+            raise ValueError(f"Unsupported file format: {filepath.suffix}. Use .yaml, .yml, or .json")
+
+        filepath.write_text(content)

@@ -17,7 +17,7 @@ This plan outlines the approach for identifying common customers between the **J
   - `customer_name` - Full name in **"LASTNAME, FIRSTNAME"** format (uppercase)
   - `customer_email` - Email address
   - `customer_dob` - Date of birth (YYYY-MM-DD format)
-- **Record Count**: ~785 customers
+- **Record Count**: ~935 customers
 - **Data Quality Issues Observed**:
   - Typos in names (e.g., "HENSERSON, MARTINN", "FOSTRR, JJEFFREY", "TOHMAS, HAMES")
   - Missing names (null values)
@@ -143,28 +143,43 @@ This approach provides:
 
 Blocking rules determine which record pairs are compared. We use multiple rules as OR conditions to balance recall vs performance.
 
-**Blocking Rules (in order of specificity)**:
+**Blocking Rules (current implementation in `config.py`)**:
 
 ```python
 blocking_rules_to_generate_predictions = [
     # Block 1: High confidence - exact DOB + both names
     block_on("dob", "first_name", "last_name"),
 
-    # Block 2: DOB + phonetic names (catches typos in names)
-    block_on("dob", "first_name_soundex", "last_name_soundex"),
-
-    # Block 3: Email local part exact match
+    # Block 2: Email local part exact match (strongest signal in our data)
     block_on("email_local_part"),
 
-    # Block 4: DOB + last name soundex (catches first name variations)
-    block_on("dob", "last_name_soundex"),
+    # Block 3: DOB + last name
+    block_on("dob", "last_name"),
 
-    # Block 5: Phonetic names + DOB year (broader catch)
-    block_on("first_name_soundex", "last_name_soundex", "dob_year"),
+    # Block 4: Both names + birth year
+    block_on("first_name", "last_name", "dob_year"),
 ]
 ```
 
-**Estimated Comparison Volume**: With ~785 x 785 max pairs = ~616K pairs before blocking. Blocking should reduce this to ~5-20K pairs.
+> **Note**: Soundex/phonetic blocking was removed because PostgreSQL requires the `fuzzystrmatch` extension and Splink handles fuzzy matching via Jaro-Winkler in the comparison phase.
+
+**Estimated Comparison Volume**: With ~935 + 786 customers, blocking reduces potential pairs from ~1M+ to ~10-20K candidate pairs.
+
+### 3.4 Training Strategy
+
+Training teaches Splink the m (match) and u (non-match) probabilities for each comparison field. The current implementation uses two training blocks (in `linker.py`):
+
+```python
+# Block on email - strongest signal for true matches
+# Trains: dob, last_name, first_name, dob_year
+block_on("email_local_part")
+
+# Block on full name - finds same-name records to train email comparisons
+# Trains: email_full, email_local_part, dob, dob_year
+block_on("first_name", "last_name")
+```
+
+> **Key Finding**: Blocking on `first_name + last_name + dob` returns zero pairs in this dataset, indicating the two customer bases have no exact triple matches. This is why we use looser training blocks.
 
 ---
 
@@ -260,33 +275,15 @@ first_name_comparison = {
 }
 ```
 
-### 4.6 Comparison 6: Phonetic - Last Name Soundex
+### 4.6 Comparison 6: DOB Year
 
 ```python
-last_name_soundex_comparison = {
-    "output_column_name": "last_name_soundex",
-    "comparison_levels": [
-        cll.NullLevel("last_name_soundex"),
-        cll.ExactMatchLevel("last_name_soundex"),       # Same phonetic code
-        cll.ElseLevel()
-    ]
-}
+dob_year_comparison = cl.ExactMatch("dob_year")
 ```
 
-**Rationale**: Soundex catches spelling variations that sound similar (THOMPSON vs THOMSON).
+**Rationale**: Simple exact match on birth year as additional signal.
 
-### 4.7 Comparison 7: Phonetic - First Name Soundex
-
-```python
-first_name_soundex_comparison = {
-    "output_column_name": "first_name_soundex",
-    "comparison_levels": [
-        cll.NullLevel("first_name_soundex"),
-        cll.ExactMatchLevel("first_name_soundex"),      # Same phonetic code
-        cll.ElseLevel()
-    ]
-}
-```
+> **Note**: Soundex comparisons were removed from the implementation. Jaro-Winkler fuzzy matching on names provides similar functionality without requiring phonetic preprocessing.
 
 ---
 
@@ -459,32 +456,32 @@ def model(dbt, session):
 
 ## 7. Output Models
 
-### 7.1 Model: `customer_matches` (Python model output)
+### 7.1 Model: `customer_matches` (Splink output)
 
-The Splink Python model outputs all match pairs above the 0.2 threshold. This includes:
+The Splink runner outputs all match pairs above the 0.2 threshold. This includes:
 - **Cross-source matches**: Jaffle ↔ Sandwich (cross-selling candidates)
 - **Within-source duplicates**: Jaffle ↔ Jaffle, Sandwich ↔ Sandwich (data quality issues)
 
-**Schema**:
+**Schema** (actual columns from runner output):
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `jaffle_unique_id` | VARCHAR | Unique ID from jaffle source |
-| `sandwich_unique_id` | VARCHAR | Unique ID from sandwich source |
-| `jaffle_customer_id` | INTEGER | Original jaffle customer_id |
-| `sandwich_customer_id` | INTEGER | Original sandwich customer_id |
-| `jaffle_first_name` | VARCHAR | Cleaned first name from jaffle |
-| `sandwich_first_name` | VARCHAR | Cleaned first name from sandwich |
-| `jaffle_last_name` | VARCHAR | Cleaned last name from jaffle |
-| `sandwich_last_name` | VARCHAR | Cleaned last name from sandwich |
-| `jaffle_email` | VARCHAR | Email from jaffle |
-| `sandwich_email` | VARCHAR | Email from sandwich |
-| `jaffle_dob` | DATE | DOB from jaffle |
-| `sandwich_dob` | DATE | DOB from sandwich |
+| `unique_id_l` | VARCHAR | Unique ID from left record (e.g., 'jaffle_123') |
+| `unique_id_r` | VARCHAR | Unique ID from right record (e.g., 'sandwich_456') |
+| `first_name_l` | VARCHAR | First name from left record |
+| `first_name_r` | VARCHAR | First name from right record |
+| `last_name_l` | VARCHAR | Last name from left record |
+| `last_name_r` | VARCHAR | Last name from right record |
+| `email_full_l` | VARCHAR | Email from left record |
+| `email_full_r` | VARCHAR | Email from right record |
+| `dob_l` | VARCHAR | DOB from left record |
+| `dob_r` | VARCHAR | DOB from right record |
 | `match_weight` | FLOAT | Splink match weight (log odds) |
 | `match_probability` | FLOAT | Probability of match (0-1) |
 | `confidence_tier` | VARCHAR | Categorical tier (1_definite to 5_unlikely) |
 | `match_type` | VARCHAR | 'cross_source', 'jaffle_duplicate', or 'sandwich_duplicate' |
+
+> **Note**: The `_l` and `_r` suffixes denote left and right records in the pair. The source system can be extracted from `unique_id_l`/`unique_id_r` (e.g., `split_part(unique_id_l, '_', 1)`).
 
 ### 7.2 Model: `customer_matches_summary` (SQL aggregation)
 
@@ -513,14 +510,18 @@ ORDER BY confidence_tier
 ```sql
 -- Curated crosswalk of high-confidence matches only
 SELECT
-    jaffle_customer_id,
-    sandwich_customer_id,
-    jaffle_first_name,
-    jaffle_last_name,
-    jaffle_email,
-    sandwich_email,
+    unique_id_l,
+    unique_id_r,
+    split_part(unique_id_l, '_', 1) as source_system_l,
+    split_part(unique_id_r, '_', 1) as source_system_r,
+    first_name_l, first_name_r,
+    last_name_l, last_name_r,
+    email_full_l, email_full_r,
+    dob_l, dob_r,
     match_probability,
-    confidence_tier
+    match_weight,
+    confidence_tier,
+    match_type
 FROM {{ ref('customer_matches') }}
 WHERE match_probability >= 0.7  -- Only likely+ matches
 ORDER BY match_probability DESC
@@ -571,24 +572,27 @@ customer_matches_summary    customer_crosswalk
 3. ✅ Implement `comparisons.py` - Comparison library with enable/disable
 4. ✅ Implement `linker.py` - CustomerLinker wrapper class
 5. ✅ Implement `runner.py` - Orchestration for Postgres and Spark
-6. Install Splink locally: `pip install "splink[duckdb]" sqlalchemy psycopg2-binary`
+6. ✅ Install Splink locally: `pip install "splink[duckdb]" sqlalchemy psycopg2-binary`
+7. ✅ Add `HOW_SPLINK_WORKS.md` documentation
 
-### Phase 3: Output Models & Analysis ✅ COMPLETE (SQL models created)
+### Phase 3: Output Models & Analysis ✅ COMPLETE
 1. ✅ Implement `customer_matches_summary.sql`
 2. ✅ Implement `customer_crosswalk.sql`
-3. ⏳ Run matching and review results
-4. ⏳ Tune thresholds if needed
-5. ⏳ Document final model outputs
+3. ✅ Split YAML schema files (one per model)
+4. ✅ Run matching via `python -m splink_matching.runner`
+5. ✅ Create `Makefile` for pipeline orchestration
+6. ✅ Update `customer_matches.py` to use the `splink_matching` package (thin wrapper)
 
-### Phase 4: Validation & Tuning ⏳ NOT STARTED
-1. Manual review of sample matches in each tier
-2. Adjust Jaro-Winkler thresholds if false positives/negatives
-3. Consider additional blocking rules if comparison count too high
-4. Generate Splink cluster studio dashboard for visual inspection
+### Phase 4: Validation & Tuning ✅ IN PROGRESS
+1. ✅ Tuned training blocks (email_local_part + first_name/last_name)
+2. ✅ Increased `max_pairs_for_u` to 1e9 for accurate u estimates
+3. ⏳ Manual review of sample matches in each tier
+4. ⏳ Consider raising `prediction_threshold` from 0.2 to 0.5 to reduce noise
+5. ⏳ Generate Splink visualizations for inspection
 
 ### Phase 5: Databricks Migration (Future)
 1. Install `splink_matching` package in Databricks cluster
-2. Update `customer_matches.py` to use thin wrapper pattern
+2. `customer_matches.py` already uses thin wrapper pattern
 3. Change backend to `Backend.SPARK`
 4. Test with production data volumes
 
@@ -672,13 +676,51 @@ models:
 
 ---
 
-## 12. Future Enhancements
+## 12. Current Results & Key Learnings
 
-1. **Active Learning**: Use confirmed matches to improve m/u probability estimates
-2. **Address Matching**: If address data becomes available
-3. **Phone Number Matching**: If phone data becomes available
-4. **Clustering**: Use `cluster_pairwise_predictions_at_threshold()` to identify groups
-5. **Golden Record Creation**: Merge matched records into unified customer profile
+### 12.1 Latest Run Results
+
+```
+Total matches: 8,504
+- 5_unlikely:      8,317 (97.8%)
+- 4_possible:         28 (0.3%)
+- 3_likely:           17 (0.2%)
+- 2_highly_likely:    12 (0.1%)
+- 1_definite:        130 (1.5%)
+
+By match type:
+- cross_source:        4,301 (Jaffle ↔ Sandwich)
+- jaffle_duplicate:    2,553 (within Jaffle)
+- sandwich_duplicate:  1,650 (within Sandwich)
+```
+
+### 12.2 Key Learnings
+
+1. **Email is the strongest signal**: Blocking and training on `email_local_part` provides the most reliable matches. People often use the same email username across different providers.
+
+2. **No exact triple matches exist**: Blocking on `first_name + last_name + dob` returns zero pairs, indicating the two customer bases have no records that share all three fields exactly.
+
+3. **High volume of "unlikely" matches**: Most output pairs (97.8%) are "unlikely" matches (0.2-0.5 probability). These are candidates that were compared but determined to probably NOT be matches. Consider raising `prediction_threshold` to 0.5 to filter these out.
+
+4. **Training limitations**: When training blocks don't find true matches, Splink uses default m-probability values. This is expected for datasets with minimal overlap.
+
+### 12.3 Recommendations
+
+- Use `customer_crosswalk` (probability >= 0.7) for production use cases
+- Consider raising `prediction_threshold` from 0.2 to 0.5 to reduce output noise
+- The ~159 high-confidence matches (likely + highly_likely + definite) are the actionable cross-selling candidates
+
+---
+
+## 13. Future Enhancements
+
+1. **Raise Prediction Threshold**: Change from 0.2 to 0.5 to filter out "unlikely" matches
+2. **Active Learning**: Use confirmed matches to improve m/u probability estimates
+3. **Address Matching**: If address data becomes available
+4. **Phone Number Matching**: If phone data becomes available
+5. **Clustering**: Use `cluster_pairwise_predictions_at_threshold()` to identify groups
+6. **Golden Record Creation**: Merge matched records into unified customer profile
+7. **Splink Visualizations**: Generate match weights chart and comparison viewer for analysis
 
 ---
 
@@ -697,23 +739,27 @@ psycopg2-binary>=2.9.0
 
 ```
 jaffle-shop-niki/
-├── splink_matching/              # NEW: Standalone Python package
+├── splink_matching/              # Standalone Python package
 │   ├── __init__.py               # Package exports
 │   ├── config.py                 # MatchingConfig, BlockingRule, ThresholdConfig
 │   ├── comparisons.py            # ComparisonLibrary with enable/disable
 │   ├── linker.py                 # CustomerLinker wrapper class
-│   └── runner.py                 # MatchingRunner for Postgres/Spark
+│   ├── runner.py                 # MatchingRunner for Postgres/Spark
+│   └── HOW_SPLINK_WORKS.md       # Documentation explaining Splink internals
 ├── models/
 │   ├── intermediate/
 │   │   ├── int_customers_cleaned.sql
-│   │   ├── int_customers_cleaned.yml        # Per-model schema
+│   │   ├── int_customers_cleaned.yml
 │   │   ├── int_sandwich_customers_cleaned.sql
-│   │   └── int_sandwich_customers_cleaned.yml  # Per-model schema
+│   │   └── int_sandwich_customers_cleaned.yml
 │   └── marts/
-│       ├── customer_matches.py              # Thin wrapper (Databricks) or unused (local)
+│       ├── customer_matches.py           # Thin wrapper using splink_matching package
+│       ├── customer_matches.yml
 │       ├── customer_matches_summary.sql
+│       ├── customer_matches_summary.yml
 │       ├── customer_crosswalk.sql
-│       └── customer_matching.yml
+│       └── customer_crosswalk.yml
+├── Makefile                      # Pipeline orchestration (make matching, make downstream)
 ├── dbt_project.yml
 └── packages.yml
 ```
@@ -724,13 +770,20 @@ jaffle-shop-niki/
 # Install dependencies
 pip install "splink[duckdb]" sqlalchemy psycopg2-binary pandas
 
-# Ensure intermediate models are built
+# Option 1: Use the Makefile (recommended)
+make matching    # Runs: intermediate -> splink -> downstream
+
+# Option 2: Run steps individually
+make intermediate  # Build int_customers_cleaned, int_sandwich_customers_cleaned
+make splink        # Run python -m splink_matching.runner
+make downstream    # Build customer_matches_summary, customer_crosswalk
+
+# Option 3: Manual commands
 dbt build --select int_customers_cleaned int_sandwich_customers_cleaned
-
-# Run the matching
 python -m splink_matching.runner
+dbt build --select customer_matches_summary customer_crosswalk
 
-# Or with custom options
+# With custom options
 python -m splink_matching.runner \
     --connection-string "postgresql://user:pass@localhost:5432/jaffle_shop" \
     --output-table "customer_matches" \

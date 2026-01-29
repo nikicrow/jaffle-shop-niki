@@ -1,0 +1,27 @@
+backend: duckdb
+link_type: link_and_dedupe
+
+blocking_rules:
+  - columns: [dob, last_name]
+    description: "DOB + last name"
+    enabled: true
+  - columns: [first_name, last_name, dob_year]
+    description: "Both names + birth year"
+    enabled: true
+  - columns: [last_name, dob_year]
+    description: "Last name + birth year (catches name typos)"
+    enabled: true
+  - columns: [email_local_part]
+    description: "Exact email username"
+    enabled: true
+
+thresholds:
+  definite_match: 0.95
+  highly_likely: 0.85
+  likely: 0.70
+  possible: 0.50
+  prediction_threshold: 0.15  # Lower threshold to catch more candidates
+
+random_seed: 42
+max_pairs_for_u: 1000000000
+retain_intermediate_columns: true
