@@ -1,0 +1,15 @@
+models:
+  - name: stg_sandwich_customers
+    description: Customer data with basic cleaning and transformation applied, one row per customer.
+    columns:
+      - name: customer_id
+        description: The unique key for each customer.
+        data_tests:
+          - not_null
+          - unique
+      - name: customer_name
+        description: The full name of the customer.
+      - name: customer_email
+        description: The email address of the customer.
+      - name: customer_dob
+        description: The date of birth of the customer.

@@ -1,0 +1,41 @@
+version: 2
+
+models:
+  - name: int_sandwich_customers_cleaned
+    description: >
+      Cleaned and standardized Sandwich Shop customer data prepared for fuzzy matching.
+      Parses names into first/last components, splits emails, and extracts DOB parts.
+    columns:
+      - name: unique_id
+        description: Globally unique identifier (sandwich_ prefix + customer_id)
+        data_tests:
+          - unique
+          - not_null
+      - name: source_system
+        description: Source system identifier
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['sandwich']
+      - name: source_customer_id
+        description: Original customer_id from staging
+        data_tests:
+          - not_null
+      - name: first_name
+        description: Parsed and cleaned first name (lowercase, titles removed)
+      - name: last_name
+        description: Parsed and cleaned last name (lowercase, titles removed)
+      - name: email_full
+        description: Full email address (lowercase)
+      - name: email_local_part
+        description: Local part of email (before @)
+      - name: email_domain
+        description: Domain part of email (after @)
+      - name: dob
+        description: Date of birth
+      - name: dob_year
+        description: Year extracted from DOB
+      - name: dob_month
+        description: Month extracted from DOB
+      - name: dob_day
+        description: Day extracted from DOB

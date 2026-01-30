@@ -14,7 +14,9 @@ renamed as (
         id as customer_id,
 
         ---------- text
-        name as customer_name
+        name as customer_name,
+        email as customer_email,
+        dob as customer_dob
 
     from source
 

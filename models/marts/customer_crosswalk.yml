@@ -1,0 +1,40 @@
+version: 2
+
+models:
+  - name: customer_crosswalk
+    description: >
+      Curated crosswalk of high-confidence matches only (probability >= 0.7).
+      Use this for production cross-selling and deduplication workflows.
+    columns:
+      - name: unique_id_l
+        description: Unique identifier from left record
+      - name: unique_id_r
+        description: Unique identifier from right record
+      - name: source_system_l
+        description: Source system extracted from unique_id_l (jaffle or sandwich)
+      - name: source_system_r
+        description: Source system extracted from unique_id_r (jaffle or sandwich)
+      - name: first_name_l
+        description: First name from left record
+      - name: first_name_r
+        description: First name from right record
+      - name: last_name_l
+        description: Last name from left record
+      - name: last_name_r
+        description: Last name from right record
+      - name: email_full_l
+        description: Email from left record
+      - name: email_full_r
+        description: Email from right record
+      - name: dob_l
+        description: DOB from left record
+      - name: dob_r
+        description: DOB from right record
+      - name: match_probability
+        description: Probability of match (>= 0.7 for this table)
+      - name: match_weight
+        description: Splink match weight
+      - name: confidence_tier
+        description: Confidence tier (3_likely, 2_highly_likely, or 1_definite)
+      - name: match_type
+        description: Type of match (cross_source, jaffle_duplicate, sandwich_duplicate)

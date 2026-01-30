@@ -7,3 +7,9 @@ models:
         data_tests:
           - not_null
           - unique
+      - name: customer_name
+        description: The full name of the customer.
+      - name: customer_email
+        description: The email address of the customer.
+      - name: customer_dob
+        description: The date of birth of the customer.

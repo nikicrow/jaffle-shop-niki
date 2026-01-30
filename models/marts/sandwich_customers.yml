@@ -1,0 +1,15 @@
+models:
+  - name: sandwich_customers
+    description: Customer data from the Sandwich Shop. One row per customer.
+    columns:
+      - name: customer_id
+        description: The unique key for sandwich shop customers.
+        data_tests:
+          - not_null
+          - unique
+      - name: customer_name
+        description: Customer's full name in LASTNAME, FIRSTNAME format.
+      - name: customer_email
+        description: Customer's email address.
+      - name: customer_dob
+        description: Customer's date of birth.
