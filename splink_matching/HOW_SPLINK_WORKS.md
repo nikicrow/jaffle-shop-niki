@@ -118,19 +118,23 @@ Trickier: we don't know which pairs are true matches! Splink uses **Expectation 
 
 The idea: use a blocking rule to find pairs that are *likely* true matches, then observe what their other fields look like.
 
-```python
-# Block on email - assume same email = same person
-# This lets us learn what matching names/DOBs look like for true matches
-linker.training.estimate_parameters_using_expectation_maximisation(
-    block_on("email_local_part")
-)
+Training steps are configurable in YAML:
 
-# Block on name - assume same name might be same person
-# This lets us learn what matching emails/DOBs look like for true matches
-linker.training.estimate_parameters_using_expectation_maximisation(
-    block_on("first_name", "last_name")
-)
+```yaml
+# In configs/relaxed.yaml
+training_steps:
+  - method: expectation_maximisation
+    blocking_columns: [email_local_part]
+    description: "Block on email - trains DOB and name comparisons"
+  - method: expectation_maximisation
+    blocking_columns: [first_name, last_name]
+    description: "Block on full name - trains email and DOB comparisons"
+  - method: expectation_maximisation
+    blocking_columns: [dob, last_name]
+    description: "Block on DOB + last name - additional training coverage"
 ```
+
+Each training step blocks on certain columns and allows Splink to learn m probabilities for the other columns.
 
 ### Training Block Limitations
 
@@ -248,9 +252,8 @@ We also classify by source:
 
 | File | Purpose |
 |------|---------|
-| `config.py` | Pydantic models for blocking rules, thresholds, backend settings |
-| `comparisons.py` | Field comparison definitions (DOB, email, names) |
-| `linker.py` | Training logic and prediction generation |
+| `config.py` | Pydantic models for blocking rules, training steps, thresholds, backend settings |
+| `linker.py` | Comparison definitions, training logic, and prediction generation |
 | `runner.py` | Orchestration - loads data, runs matching, writes results |
 | `configs/*.yaml` | Preset configurations for different matching strategies |
 
@@ -367,9 +370,9 @@ dbt run --select customer_matches --vars '{"splink_config_file": "splink_matchin
    config = MatchingConfig.from_file("splink_matching/configs/my_experiment.yaml")
    ```
 
-### Saving Modified Configs
+### Modifying Configs Programmatically
 
-You can also modify configs programmatically and save them:
+You can modify configs in Python before running:
 
 ```python
 config = MatchingConfig.from_file("splink_matching/configs/strict.yaml")
@@ -382,9 +385,6 @@ from splink_matching.config import BlockingRule
 config.blocking_rules.append(
     BlockingRule(columns=["last_name", "dob_year"], description="Last name + birth year")
 )
-
-# Save for later use
-config.to_file("splink_matching/configs/my_experiment.yaml")
 ```
 
 ### Comparing Results Across Configs

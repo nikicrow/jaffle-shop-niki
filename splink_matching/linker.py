@@ -9,10 +9,21 @@ from typing import Any
 import pandas as pd
 
 from splink import Linker, SettingsCreator
-from splink import block_on
+import splink.comparison_library as cl
 
-from splink_matching.config import MatchingConfig, Backend
-from splink_matching.comparisons import ComparisonLibrary
+from splink_matching.config import MatchingConfig, Backend, TrainingMethod
+
+
+def _get_comparisons() -> list:
+    """Return the standard set of comparisons for customer matching."""
+    return [
+        cl.DateOfBirthComparison("dob", input_is_string=True),
+        cl.EmailComparison("email_full"),
+        cl.JaroWinklerAtThresholds("email_local_part", [0.95, 0.88]),
+        cl.JaroWinklerAtThresholds("last_name", [0.95, 0.90, 0.80]),
+        cl.JaroWinklerAtThresholds("first_name", [0.95, 0.90, 0.80]),
+        cl.ExactMatch("dob_year"),
+    ]
 
 
 class CustomerLinker:
@@ -22,11 +33,6 @@ class CustomerLinker:
     Abstracts backend differences (DuckDB vs Spark) and provides a consistent
     interface for training models and generating predictions.
 
-    Attributes:
-        config: Matching configuration
-        comparison_library: Library of comparison definitions
-        linker: Underlying Splink Linker instance (created on fit)
-
     Usage:
         config = MatchingConfig()
         matcher = CustomerLinker(config)
@@ -34,20 +40,14 @@ class CustomerLinker:
         results = matcher.predict()
     """
 
-    def __init__(
-        self,
-        config: MatchingConfig | None = None,
-        comparison_library: ComparisonLibrary | None = None,
-    ):
+    def __init__(self, config: MatchingConfig | None = None):
         """
         Initialize the CustomerLinker.
 
         Args:
             config: Matching configuration. Defaults to MatchingConfig().
-            comparison_library: Comparison library. Defaults to ComparisonLibrary().
         """
         self.config = config or MatchingConfig()
-        self.comparison_library = comparison_library or ComparisonLibrary()
         self.linker: Linker | None = None
         self._is_trained = False
 
@@ -80,10 +80,10 @@ class CustomerLinker:
             raise ValueError(f"Unknown backend: {self.config.backend}")
 
     def _build_settings(self) -> SettingsCreator:
-        """Build Splink settings from config and comparison library."""
+        """Build Splink settings from config."""
         return SettingsCreator(
             link_type=self.config.link_type,
-            comparisons=self.comparison_library.get_enabled_comparisons(),
+            comparisons=_get_comparisons(),
             blocking_rules_to_generate_predictions=self.config.to_splink_blocking_rules(),
             retain_intermediate_calculation_columns=self.config.retain_intermediate_columns,
         )
@@ -126,16 +126,8 @@ class CustomerLinker:
     def _train(self) -> None:
         """Train the model's m and u probabilities.
 
-        Uses multiple training blocks to estimate m probabilities for different
-        comparison columns. Each block fixes certain columns (used in the block)
-        and allows training of the others.
-
-        Training strategy:
-        1. Block on email_local_part -> trains DOB, names (strongest signal)
-        2. Block on first_name + last_name -> trains email, dob (name matches)
-
-        Note: Blocking on first_name + last_name + dob returns zero pairs in this
-        dataset, indicating the two customer bases have no exact triple matches.
+        Uses configurable training steps to estimate m probabilities.
+        Each step blocks on certain columns and trains the others.
         """
         if self.linker is None:
             raise RuntimeError("Linker not initialized. Call fit() first.")
@@ -145,19 +137,18 @@ class CustomerLinker:
             max_pairs=self.config.max_pairs_for_u
         )
 
-        # Step 2: Estimate m probabilities using EM algorithm
+        # Step 2: Run configured training steps for m probabilities
+        for step in self.config.get_enabled_training_steps():
+            blocking_rule = step.to_splink_blocking_rule()
 
-        # Block on email - strongest signal for true matches
-        # Trains: dob, last_name, first_name, dob_year
-        self.linker.training.estimate_parameters_using_expectation_maximisation(
-            block_on("email_local_part")
-        )
-
-        # Block on full name - finds same-name records to train email comparisons
-        # Trains: email_full, email_local_part, dob, dob_year
-        self.linker.training.estimate_parameters_using_expectation_maximisation(
-            block_on("first_name", "last_name")
-        )
+            if step.method == TrainingMethod.EXPECTATION_MAXIMISATION:
+                self.linker.training.estimate_parameters_using_expectation_maximisation(
+                    blocking_rule
+                )
+            elif step.method == TrainingMethod.TWO_DATASET_LABEL_PROPAGATION:
+                self.linker.training.estimate_m_from_pairwise_labels(
+                    blocking_rule
+                )
 
         self._is_trained = True
 

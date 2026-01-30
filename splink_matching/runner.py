@@ -15,7 +15,6 @@ import pandas as pd
 from sqlalchemy import create_engine, text
 
 from splink_matching.config import MatchingConfig, Backend
-from splink_matching.comparisons import ComparisonLibrary
 from splink_matching.linker import CustomerLinker
 
 
@@ -39,20 +38,14 @@ class MatchingRunner:
         runner.write_results(results)
     """
 
-    def __init__(
-        self,
-        config: MatchingConfig | None = None,
-        comparison_library: ComparisonLibrary | None = None,
-    ):
+    def __init__(self, config: MatchingConfig | None = None):
         """
         Initialize the runner.
 
         Args:
             config: Matching configuration
-            comparison_library: Comparison library
         """
         self.config = config or MatchingConfig()
-        self.comparison_library = comparison_library or ComparisonLibrary()
         self._engine = None
         self._spark = None
 
@@ -166,10 +159,7 @@ class MatchingRunner:
 
         # Initialize and fit linker
         logger.info("Initializing Splink linker...")
-        linker = CustomerLinker(
-            config=self.config,
-            comparison_library=self.comparison_library,
-        )
+        linker = CustomerLinker(config=self.config)
 
         logger.info("Training model...")
         linker.fit(jaffle_df, sandwich_df)

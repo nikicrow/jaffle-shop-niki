@@ -15,6 +15,22 @@ blocking_rules:
     description: "Exact email username"
     enabled: true
 
+# Training steps for m probability estimation
+# More training blocks = better coverage but slower training
+training_steps:
+  - method: expectation_maximisation
+    blocking_columns: [email_local_part]
+    description: "Block on email - trains DOB and name comparisons"
+    enabled: true
+  - method: expectation_maximisation
+    blocking_columns: [first_name, last_name]
+    description: "Block on full name - trains email and DOB comparisons"
+    enabled: true
+  - method: expectation_maximisation
+    blocking_columns: [dob, last_name]
+    description: "Block on DOB + last name - additional training coverage"
+    enabled: true
+
 thresholds:
   definite_match: 0.95
   highly_likely: 0.85
